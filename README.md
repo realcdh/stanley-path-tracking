@@ -64,3 +64,44 @@ run_stanley_eval                   % 경로 4종 x 차량모델 2종 x 제어기
 
 `sim/sim.py` — 같은 블록 순서를 옮긴 것. Simulink 결과와 RMSE가 소수 셋째 자리까지 일치(dynamic k = 3 경계만 다름). MATLAB 없이 빠른 게인 실험용.
 `sim/plot_simulink.py stanley_eval.mat results` — Simulink 결과로 그림 생성.
+
+---
+
+## Phase 2: Baseline Stanley 개선 (`phase2/`)
+
+공식 평가(Dynamic, 등속, 잡음 없음) 결과: **J 1.1014 → 0.3876 (η 64.8 %)**, 세 시나리오 제약 만족, 최대 합성 가속도 0.421 g → **0.397 g** (수업 기준 0.4 g 이내).
+
+### 바꾼 이유
+Baseline은 곡선에 필요한 조향을 횡오차로 만들어 내므로 곡선에서 0.33 m가 밀린다(슬립 항 $\frac{m l_r v_x^2}{2LC_{\alpha f}}\kappa$). k만 2.5로 올리면 J 0.653, 최대 가속도 0.422 g로 0.4 g를 넘는다.
+
+### 바꾼 것
+```
+delta = C_ss*delta_ss(kp) - (psi_e - psi_ss(kp)) - atan(k*(e_fa - e_ss(kp))/(vx + eps)) - k_r*(r - vx*kp)
+```
+
+| 항목 | Baseline | 개선 |
+|---|---|---|
+| 곡선에 필요한 조향 | 횡오차로 만들어 냄 | 2DOF 자전거 모델로 `delta_ss = (L + Kus*vx^2)*kp` 를 미리 넣음 |
+| 곡률 | 안 씀 | `T_d = 0.11 s` 앞 곡률 `kp` (조향 1차 지연 0.1 s + 1스텝) |
+| 요레이트 | 안 씀 | `k_r*(r - vx*kp)`, `k_r = 0.10 s` |
+| 게인 k | 1.0 | 2.5 |
+
+### 기능을 하나씩 뺀 결과
+| 버전 | J | 최대 가속도 |
+|---|---|---|
+| 최종 | 0.3876 | 0.397 g |
+| − 정상상태 보상 | 0.6189 | 0.409 g |
+| − preview | 0.4406 | 0.406 g |
+| − 요레이트 감쇠 | 0.4432 | 0.409 g |
+
+전체 스윕 결과는 `phase2/results/ev_stanley.txt`.
+
+### 적용 방법
+배포 폴더(영문 경로)에서 MATLAB 명령 창에 한 줄:
+```matlab
+mdl='PathTracking_26_02_261125'; load_system(mdl); ch=find(sfroot,'-isa','Stateflow.EMChart','Path',[mdl '/Path Tracking Controller/Stanley']); ch.Script=fileread('Stanley_22011895.m'); save_system(mdl); run_evaluation_04g
+```
+`run_evaluation_04g.m` 은 공식 평가 뒤 시나리오별 최대 합성 가속도와 0.4 g 판정을 추가로 출력한다(배포 평가 파일은 고치지 않음).
+
+### 한계
+차량 모델에 의존한다. 질량 1.2배면 최대 가속도 0.401 g, Kinematic 플랜트에서는 RMSE 0.020 → 0.112 m.
